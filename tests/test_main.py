@@ -1,47 +1,47 @@
-import json
-from pathlib import Path
+import pytest
+
+from src import main
 
 
-class TestPages:
-    def test_index_serves_html(self, client):
-        response = client.get("/")
-        assert response.status_code == 200
-        assert 'id="messages"' in response.text
-        assert 'id="new-chat"' in response.text
+class FakeGraph:
+    def __init__(self):
+        self.state = None
 
-    def test_serves_app_js(self, client):
-        response = client.get("/static/app.js")
-        assert response.status_code == 200
-        assert "javascript" in response.headers["content-type"]
-
-    def test_serves_stylesheet(self, client):
-        response = client.get("/static/style.css")
-        assert response.status_code == 200
-        assert "text/css" in response.headers["content-type"]
+    def invoke(self, state):
+        self.state = state
+        return {"final_report": "Finished report"}
 
 
-class TestAsk:
-    def test_text_only(self, client, fake_graph):
-        response = client.post("/ask", data={"user_request": "news on Nvidia"})
-        assert response.json() == {"report": "fake report"}
-        assert fake_graph.state == {"user_request": "news on Nvidia"}
+class FakeJudgment:
+    def model_dump_json(self, indent):
+        return '{"answers_request": true}'
 
-    def test_history_is_passed_to_graph(self, client, fake_graph, history_state):
-        history = json.dumps(history_state["history"])
-        client.post("/ask", data={"user_request": "what about AMD?", "history": history})
-        assert fake_graph.state == history_state
 
-    def test_with_uploads(self, client, fake_graph):
-        files = {"image": ("photo.png", b"img"), "audio": ("clip.mp3", b"snd")}
-        response = client.post("/ask", data={"user_request": "what is this?"}, files=files)
-        assert response.status_code == 200
-        assert Path(fake_graph.state["image_path"]).suffix == ".png"
-        assert Path(fake_graph.state["audio_path"]).suffix == ".mp3"
-        assert fake_graph.files == {"image_path": b"img", "audio_path": b"snd"}
+@pytest.fixture
+def fake_graph(monkeypatch):
+    graph = FakeGraph()
+    monkeypatch.setattr(main, "build_graph", lambda: graph)
+    monkeypatch.setattr(main, "load_dotenv", lambda path: None)
+    return graph
 
-    def test_temp_files_are_removed(self, client, fake_graph):
-        client.post("/ask", data={"user_request": "hi"}, files={"image": ("photo.png", b"img")})
-        assert not Path(fake_graph.state["image_path"]).exists()
 
-    def test_missing_request_is_rejected(self, client):
-        assert client.post("/ask", data={}).status_code == 422
+def test_request_without_files(fake_graph, capsys):
+    main.main(["Find current news"])
+    assert fake_graph.state == {"user_request": "Find current news"}
+    assert capsys.readouterr().out.strip() == "[writer] final report:\nFinished report"
+
+
+def test_request_with_files(fake_graph):
+    main.main(["Describe these", "--audio", "clip.mp3", "--image", "dog.jpg"])
+    assert fake_graph.state == {"user_request": "Describe these", "audio_path": "clip.mp3", "image_path": "dog.jpg"}
+
+
+def test_judge_flag_prints_judgment(fake_graph, monkeypatch, capsys):
+    monkeypatch.setattr(main, "judge_report", lambda result: FakeJudgment())
+    main.main(["q", "--judge"])
+    assert '{"answers_request": true}' in capsys.readouterr().out
+
+
+def test_request_is_required():
+    with pytest.raises(SystemExit):
+        main.main([])

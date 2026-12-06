@@ -1,28 +1,25 @@
-from typing import get_type_hints
-
 import pytest
+from pydantic import ValidationError
 
-from src.state import MSAState
-
-
-@pytest.fixture
-def msa_state() -> MSAState:
-    return MSAState(user_request="describe this image", image_path="photo.png")
+from src.state import MAState, Route
 
 
-class TestMSAState:
-    def test_has_expected_keys(self):
-        assert set(MSAState.__annotations__) == {
-            "user_request", "history", "image_path", "audio_path", "vision_agent", "audio_agent",
-            "research_agent", "code_agent", "report", "steps",
-        }
+def test_state_fields():
+    assert set(MAState.__annotations__) == {
+        "user_request", "audio_path", "image_path", "task", "steps", "results", "final_report",
+    }
 
-    def test_only_request_is_required(self):
-        assert MSAState.__required_keys__ == frozenset({"user_request"})
 
-    def test_steps_is_int(self):
-        assert get_type_hints(MSAState)["steps"] is int
+@pytest.mark.parametrize("choice", ["audio_agent", "vision_agent", "research_agent", "writer"])
+def test_route_accepts_every_graph_node(choice):
+    assert Route(next=choice, reasoning="why", task="t").next == choice
 
-    def test_instance_is_a_dict(self, msa_state):
-        assert isinstance(msa_state, dict)
-        assert msa_state["user_request"] == "describe this image"
+
+def test_route_rejects_unknown_agent():
+    with pytest.raises(ValidationError):
+        Route(next="supervisor", reasoning="why", task="t")
+
+
+def test_route_requires_a_task():
+    with pytest.raises(ValidationError):
+        Route(next="writer", reasoning="why")

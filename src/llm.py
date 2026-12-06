@@ -1,23 +1,36 @@
 import os
+from typing import Literal, cast, get_args
 
-from dotenv import load_dotenv
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 
-load_dotenv()
+Provider = Literal[
+    "openai", 
+    "anthropic", 
+    "google_genai", 
+    "groq", 
+    "ollama"
+]
 
-TEMPERATURES = {
-    "supervisor": 0.0,
-    "vision": 0.0,
-    "audio": 0.0,
-    "code": 0.0,
-    "research": 0.0,
-    "report": 0.3,
+DEFAULT_MODELS: dict[Provider, str] = {
+    "openai": "gpt-4o",
+    "anthropic": "claude-sonnet-5-5",
+    "google_genai": "gemini-2.5-flash",
+    "groq": "llama-3.3-70b-versatile",
+    "ollama": "llama3.1",
 }
 
 
-def get_llm(role: str) -> BaseChatModel:
-    """Build the chat model set by MODEL_NAME with the role's temperature."""
-    temperature = TEMPERATURES[role]
-    model_name = os.environ.get("MODEL_NAME", "openai:gpt-4o")
-    return init_chat_model(model_name, temperature=temperature)
+def load_llm(
+    provider: Provider | None = None,
+    model: str | None = None,
+    temperature: float = 0.3,
+    max_tokens: int | None = None,
+) -> BaseChatModel:
+    name = provider or os.environ.get("LLM_PROVIDER", "openai")
+    if name not in get_args(Provider):
+        raise ValueError(f"Unknown provider {name!r}; expected one of {get_args(Provider)}")
+    model = model or os.environ.get("LLM_MODEL") or DEFAULT_MODELS[cast(Provider, name)]
+    if max_tokens:
+        return init_chat_model(model, model_provider=name, temperature=temperature, max_tokens=max_tokens)
+    return init_chat_model(model, model_provider=name, temperature=temperature)
